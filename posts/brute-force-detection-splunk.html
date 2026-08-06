@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+
+    <title>Detecting RDP/SMB Brute Force Attempts with Splunk | Andrea Stojadinov</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+    <nav>
+        <a href="../index.html">Home</a>
+        <a href="../index.html#about">About</a>
+        <a href="../index.html#skills">Skills</a>
+        <a href="../blog.html" class="active">Blog</a>
+        <a href="../index.html#contact">Contact</a>
+    </nav>
+
+    <article>
+        <h1>Detecting RDP/SMB Brute Force Attempts with Splunk (and What Happens When Your Attack Tools Don't Cooperate)</h1>
+        <p class="post-date">2026-08</p>
+
+        <p>
+            The plan for this exercise looked simple on paper: use Hydra from a
+            Kali VM to brute force a local Windows account, then catch it in
+            Splunk via Event ID 4625 (failed logon) and set up an alert. In
+            practice it turned into hours of troubleshooting tools that just
+            would not cooperate. I'm writing this one up honestly, friction and
+            all, because that's closer to what real work actually looks like
+            than a clean walkthrough would be.
+        </p>
+        <p>
+            Quick disclaimer before I get into it: red teaming and offensive
+            tooling are not something I've studied yet. I know the basics, what
+            tools exist and roughly what they do, but I have zero real
+            pentesting background. So take the "why did this fail" parts of
+            this post with that in mind. Someone who's actually learning
+            offensive security could probably spot the fix in five minutes. For
+            me it took a lot longer, and honestly some of it I never fully
+            solved, I just routed around it.
+        </p>
+
+        <h2>Setup</h2>
+        <ul>
+            <li>Windows 11 VM (my existing SOC lab) as the target.</li>
+            <li>Fresh Kali Linux VM as the attacker, connected to the Windows VM over a VirtualBox Host-Only network so the two could talk to each other without touching the internet.</li>
+            <li>Confirmed the two machines could actually see each other with ping and nmap before trying anything else.</li>
+        </ul>
+
+        <h2>Attack attempts, and why they all failed</h2>
+        <p>
+            I tried three protocols. Hydra failed against all three.
+        </p>
+        <ol>
+            <li>
+                <strong>RDP (port 3389).</strong> Hydra's RDP module could not
+                even establish a connection:
+                <code>[ERROR] freerdp: The connection failed to establish.</code>
+                Hydra's own docs mark this module "experimental," and it shows.
+                Modern Windows 11's RDP stack (NLA, TLS) just doesn't play nice
+                with it.
+            </li>
+            <li>
+                <strong>SSH (port 22).</strong> Windows doesn't ship an SSH
+                server out of the box, so I tried installing OpenSSH Server
+                through <code>Add-WindowsCapability</code>. That command hung
+                for over 10 minutes with zero progress, both trying to pull
+                from the internet and trying to install locally from the
+                mounted Windows ISO. I eventually gave up on it. This ate the
+                most time out of everything in this whole exercise.
+            </li>
+            <li>
+                <strong>SMB (port 445).</strong> Confirmed open with nmap,
+                confirmed the firewall and network profile were set correctly,
+                confirmed the SMB service was running. Hydra still came back
+                with <code>[ERROR] invalid reply from target</code>.
+            </li>
+        </ol>
+        <p>
+            The Hydra version I had installed was v9.7 from 2023, which is
+            genuinely old at this point. I'm fairly confident a newer build, or
+            a more actively maintained tool like NetExec, would have handled
+            the modern SMB/RDP handshakes fine. This wasn't really a "brute
+            force didn't work" problem, it was more of an "outdated tool versus
+            hardened, up to date target" problem. Which, honestly, is still a
+            useful thing to have learned: a Windows 11 box with default
+            protections on is a lot more annoying to hit with old tooling than
+            a lot of tutorials make it look.
+        </p>
+
+        <h2>Pivoting to actually generate the detection data</h2>
+        <p>
+            Since the real point of the exercise was the detection side, not
+            necessarily winning the attack, I generated the failed logon events
+            by hand: locked the Windows session and typed the wrong password
+            five times in a row at the login screen.
+        </p>
+        <p>
+            I also tried to script this in PowerShell first
+            (<code>Start-Process -Credential</code>, then
+            <code>PrincipalContext.ValidateCredentials</code>) so I could
+            trigger repeatable failed attempts without manually typing. It
+            worked exactly once, then went inconsistent, sometimes generating
+            events, sometimes doing nothing at all on rerun, no error, nothing.
+            I didn't chase down why. The manual method worked every single
+            time, so that's what I stuck with. This is on my list of things to
+            actually understand later instead of just working around.
+        </p>
+
+        <h2>Building the detection: Splunk alert</h2>
+        <p>
+            Once I had confirmed 4625 events flowing into Splunk
+            (<code>index=win_lab EventCode=4625</code>), I set up a scheduled
+            alert:
+        </p>
+        <ul>
+            <li>Search: <code>index=win_lab EventCode=4625</code></li>
+            <li>Time range: Last 1 minute</li>
+            <li>
+                Cron schedule: <code>* * * * *</code> (every minute). My first
+                attempt left this field blank, which quietly meant the alert
+                never actually ran. No error, no warning, it just sat there
+                doing nothing. Worth remembering: an empty cron field fails
+                silently.
+            </li>
+            <li>Trigger condition: Number of results greater than 4</li>
+            <li>Action: Add to Triggered Alerts</li>
+        </ul>
+        <p>
+            Once I fixed the cron schedule, five manual failed logins inside
+            the same minute triggered the alert exactly as expected, visible
+            under Activity &rarr; Triggered Alerts.
+        </p>
+        <p>
+            Small confession: by the time this actually worked, I'd generated
+            way more manual failed logon attempts than automated ones from
+            Hydra. The irony of a "brute force detection" exercise where the
+            brute forcing was mostly done by hand is not lost on me.
+        </p>
+
+        <h2>Other Event IDs relevant to this kind of detection</h2>
+        <ul>
+            <li>
+                <strong>4624, successful logon.</strong> The important thing
+                here is checking for a 4624 right after a burst of 4625s, that
+                pattern means the brute force actually got in.
+            </li>
+            <li>
+                <strong>4740, account lockout.</strong> If lockout policy is
+                enabled, this fires on its own once the threshold hits and is a
+                clean, low noise signal.
+            </li>
+            <li>
+                <strong>4648, logon with explicit credentials (runas).</strong>
+                Useful for catching lateral movement after a successful
+                compromise.
+            </li>
+            <li>
+                <strong>4776, NTLM credential validation.</strong> A useful
+                supporting signal alongside 4624/4625 depending on the auth
+                method involved.
+            </li>
+        </ul>
+
+        <h2>What I'd do differently</h2>
+        <ul>
+            <li>Try a newer or more actively maintained brute force tool against SMB, something like NetExec, instead of an old Hydra build.</li>
+            <li>Actually figure out why the PowerShell credential validation approach was flaky instead of just switching to manual.</li>
+            <li>Extend the alert logic to specifically flag a 4624 that follows a 4625 burst, since that's a stronger signal than failed attempts alone.</li>
+        </ul>
+
+        <h2>Closing thoughts</h2>
+        <p>
+            My focus right now is SOC and detection engineering, not offensive
+            security, so I went in expecting to be a bit out of my depth on the
+            attack side. What I didn't expect was that the failed attack
+            attempts would end up being the more interesting part of the
+            write-up. Three different tools failing against a modern Windows
+            target taught me more than a clean first-try brute force would
+            have. The detection side, once it actually had real data to chew
+            on, worked exactly the way it was supposed to.
+        </p>
+
+        <a class="back-link" href="../blog.html">&larr; back to all posts</a>
+    </article>
+
+    <footer>
+        <p>&copy; 2026 Andrea Stojadinov // built &amp; maintained by me</p>
+    </footer>
+
+</body>
+</html>
