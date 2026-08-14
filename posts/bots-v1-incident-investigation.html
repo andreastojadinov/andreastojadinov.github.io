@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+
+    <title>Incident Investigation Walkthrough: Splunk Boss of the SOC v1 | Andrea Stojadinov</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="../style.css">
+</head>
+<body>
+
+    <nav>
+        <a href="../index.html">Home</a>
+        <a href="../index.html#about">About</a>
+        <a href="../index.html#skills">Skills</a>
+        <a href="../blog.html" class="active">Blog</a>
+        <a href="../index.html#contact">Contact</a>
+    </nav>
+
+    <article>
+        <h1>Incident Investigation Walkthrough: Splunk Boss of the SOC v1</h1>
+        <p class="post-date">2026-08</p>
+
+        <h2>Context</h2>
+        <p>
+            Boss of the SOC (BOTS) is Splunk's blue-team CTF dataset: real log
+            data (or realistic recreations of it) from a simulated breach,
+            released for anyone to practise investigation on. Version 1, from
+            2016, centers on two linked stories: an external attacker
+            ("Po1s0n1vy") defacing a Wayne Enterprises property site,
+            imreallynotbatman.com, and a separate ransomware incident (Cerber)
+            that hits an internal workstation at Wayne Enterprises weeks later.
+        </p>
+        <p>
+            The goal of this exercise was to set up my own Splunk instance,
+            load the BOTS v1 dataset into it, and work the investigation myself
+            using SPL, treating it exactly like a live incident: form a
+            hypothesis, write a query, see what the data says, and follow
+            wherever it leads, including the dead ends.
+        </p>
+
+        <h2>Setup</h2>
+        <p>
+            Splunk Enterprise was already running locally. BOTS v1 ships in a
+            few formats; the officially recommended one is a
+            <em>pre-indexed</em> archive that has to be extracted directly into
+            Splunk's app directory and loaded via a restart, not something a
+            browser can do on its own, so that one step (extracting
+            <code>botsv1-attack-only.tgz</code>, the 135MB attack-only subset,
+            and restarting Splunk) was run manually in a terminal. Everything
+            else, the download, the verification, and the entire investigation,
+            was done through the Splunk web UI.
+        </p>
+        <p>
+            Once the restart finished and indexing settled,
+            <code>index=botsv1 earliest=0</code> confirmed the load:
+            <strong>955,807 events across 22 sourcetypes</strong>.
+        </p>
+        <p>Sourcetype breakdown:</p>
+        <table>
+            <tr><th>Sourcetype</th><th>Events</th></tr>
+            <tr><td>XmlWinEventLog:Sysmon</td><td>270,597</td></tr>
+            <tr><td>stream:smb</td><td>151,568</td></tr>
+            <tr><td>suricata</td><td>125,584</td></tr>
+            <tr><td>WinEventLog:Security</td><td>87,430</td></tr>
+            <tr><td>WinRegistry</td><td>74,720</td></tr>
+            <tr><td>stream:ip</td><td>62,083</td></tr>
+            <tr><td>fgt_traffic</td><td>55,279</td></tr>
+            <tr><td>stream:tcp</td><td>28,291</td></tr>
+            <tr><td>fgt_utm</td><td>25,586</td></tr>
+            <tr><td>stream:http</td><td>23,936</td></tr>
+            <tr><td>iis</td><td>22,615</td></tr>
+        </table>
+        <p>
+            The heavy weighting toward Sysmon, WinRegistry and stream:smb told
+            me upfront that the attack-only subset would have much richer
+            coverage of the endpoint/ransomware side of the story than the
+            initial web-application compromise, which turned out to be exactly
+            right, and shaped where the investigation could and couldn't go.
+        </p>
+
+        <h2>The investigation</h2>
+
+        <h3>1. First indicator of compromise: who's scanning the website?</h3>
+        <pre><code>index=botsv1 sourcetype=stream:http imreallynotbatman.com
+| stats count by src_ip, http_user_agent | sort -count</code></pre>
+        <p>
+            One source IP, <strong>40.80.148.42</strong>, accounts for 1,928 of
+            the 10,010 matching HTTP-stream events, using a Chrome-spoofed user
+            agent string. A follow-up search for the literal string "acunetix"
+            scoped to that IP returns 17,469 hits, and a search for "joomla"
+            against the site returns 19,751. So before anything else happens,
+            someone is running the <strong>Acunetix</strong> web vulnerability
+            scanner against a <strong>Joomla</strong> site. That's the first
+            indicator of compromise: automated reconnaissance, well before any
+            exploitation.
+        </p>
+
+        <h3>2. Initial access: how did they get in?</h3>
+        <p>
+            I tried to find the actual defacement (the modified homepage /
+            uploaded image) first, since that's usually the most visible
+            artifact of this kind of attack:
+        </p>
+        <pre><code>index=botsv1 sourcetype=stream:http dest_ip=192.168.250.70 (url=*batman* OR url=*poison*)
+| table _time, url, http_method, src_ip</code></pre>
+        <p>
+            <strong>Zero results.</strong> So was
+            <code>sourcetype=iis (poison OR batman)</code>, and a plain keyword
+            search for "poison" scoped to the web server. This is one of the
+            real dead ends of working from the attack-only (135MB) package
+            instead of the full 6.1GB dataset: that particular artifact doesn't
+            appear to have made the cut into the smaller subset. Rather than
+            keep guessing at field names, I went looking for the exploitation
+            itself instead:
+        </p>
+        <pre><code>index=botsv1 dest_ip=192.168.250.70 sourcetype=stream:http "multipart/form-data"</code></pre>
+        <p>
+            Four events. One of them is the payload: a POST to
+            <code>/joomla/administrator/index.php?option=com_extplorer</code>
+            (Joomla's file-manager component) with a multipart body containing
+            <code>userfile[0]</code> = <strong>3791.exe</strong> and
+            <code>userfile[1]</code> = <strong>agent.php</strong>, complete
+            with the raw MZ/PE header ("This program cannot be run in DOS
+            mode") sitting in the capture, and a server response of
+            <code>'success':true,'message':'Upload successful!'</code>.
+            Timestamp: <strong>2016-08-10 23:52:47 UTC</strong>, same source IP
+            as the recon traffic.
+        </p>
+        <p>
+            I went looking for an MD5 hash of that executable next, since
+            that's usually asked in these exercises. <code>file_hash</code>
+            and <code>md5</code> came back empty on that event. Splunk Stream
+            wasn't configured to compute file hashes in this environment, so
+            that particular fact isn't recoverable from the network capture
+            alone; it would need an endpoint-side artifact (which, per the
+            timeline below, lands on a <em>different</em> host two weeks
+            later).
+        </p>
+
+        <h3>3. A second, separate compromise: the ransomware side</h3>
+        <p>
+            The web-server attack is dated August 10. Searching more broadly
+            for ransomware indicators turns up a cluster of activity from
+            <strong>August 24</strong>, two weeks later, and on a different
+            machine entirely:
+        </p>
+        <pre><code>index=botsv1 we8105desk | stats count by host, sourcetype | sort -count</code></pre>
+        <p>
+            <code>we8105desk</code> is a literal hostname in the data: a
+            Windows workstation generating 117,611 Sysmon events and 34,289
+            Security events, logged in as <code>WAYNECORPINC\bob.smith</code>.
+            This is clearly a separate intrusion chain, not a continuation of
+            the web app compromise.
+        </p>
+        <p>
+            Pulling Sysmon process-creation events on that host around the same
+            timeframe:
+        </p>
+        <pre><code>index=botsv1 host=we8105desk sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" (.tmp OR .vbs OR cerber)</code></pre>
+        <p>
+            The Microsoft Sysmon Splunk add-on wasn't installed (it's one of
+            seven prerequisite TAs listed for the full dataset), so these came
+            back as raw, unparsed XML instead of clean
+            <code>CommandLine</code>/<code>Image</code> fields, a second
+            honest limitation of a minimal setup. Reading the raw events
+            anyway: at <strong>18:17:31 UTC</strong>, <code>csc.exe</code> (the
+            C# compiler) spawns <code>cvtres.exe</code>, compiling code staged
+            into <code>%TEMP%</code> (<code>RES958E.tmp</code> /
+            <code>CSC958D.tmp</code>). That's a living-off-the-land pattern,
+            using a trusted, signed Microsoft binary to compile and run a
+            payload in memory, consistent with a VBScript or macro-based
+            dropper that's trying to avoid writing an obviously malicious
+            executable to disk.
+        </p>
+
+        <h3>4. Ransomware detonation</h3>
+        <pre><code>index=botsv1 cerber | stats count by sourcetype</code></pre>
+        <p>
+            21,596 events reference "cerber" across <code>fgt_traffic</code>,
+            <code>fgt_utm</code>, <code>WinEventLog:Security</code>,
+            <code>stream:smb</code>, and <code>suricata</code>. Narrowing to
+            the firewall's IPS signatures:
+        </p>
+        <pre><code>index=botsv1 cerber sourcetype=fgt_utm | table _time, msg, srcip, dstip</code></pre>
+        <p>
+            At <strong>18:49:41 UTC</strong>, 32 minutes after the in-memory
+            compile, the FortiGate fires 9,231 "Botnet: Cerber.Botnet" alerts
+            in the same second, all from <strong>192.168.250.100</strong>
+            (<code>we8105desk</code>'s IP), each one to a different address in
+            the <strong>85.93.63.0/24</strong> block. That's a known Cerber
+            technique: instead of one static C2 domain that's easy to
+            blocklist, the payload sprays connection attempts across an entire
+            /24 of decoy addresses.
+        </p>
+
+        <h3>5. Impact: does it stay on one machine?</h3>
+        <pre><code>index=botsv1 sourcetype=stream:smb (cerber OR readme OR ransom) | stats count by src_ip, dest_ip</code></pre>
+        <p>
+            152 SMB sessions from 192.168.250.100 go to
+            <strong>192.168.250.20</strong>, a file server, not the infected
+            workstation, carrying ransom-note-related keywords. The ransomware
+            reached at least one shared network drive, which is the difference
+            between "one user's laptop is down" and "we need to check what
+            else was mapped to that share."
+        </p>
+
+        <h2>Timeline</h2>
+        <p><em>(a visual timeline is on the way, will be added here)</em></p>
+        <table>
+            <tr><th>Time (UTC)</th><th>Phase</th><th>Event</th></tr>
+            <tr><td>2016-08-10</td><td>Recon</td><td>40.80.148.42 scans imreallynotbatman.com with Acunetix</td></tr>
+            <tr><td>2016-08-10 23:52:47</td><td>Initial access</td><td>3791.exe + agent.php uploaded via Joomla com_extplorer</td></tr>
+            <tr><td>2016-08-24 18:17:31</td><td>Endpoint compromise</td><td>csc.exe &rarr; cvtres.exe in-memory compile on we8105desk (bob.smith)</td></tr>
+            <tr><td>2016-08-24 18:49:41</td><td>Ransomware detonation</td><td>Cerber C2 burst, 192.168.250.100 &rarr; 85.93.63.0/24</td></tr>
+            <tr><td>2016-08-24 (following)</td><td>Lateral impact</td><td>Ransomware reaches file server 192.168.250.20 over SMB</td></tr>
+        </table>
+
+        <h2>What I'd check next</h2>
+        <p>
+            With the full 6.1GB dataset instead of the attack-only subset, the
+            obvious next steps would be: recover the actual defacement
+            artifact and the brute-force login attempts against the Joomla
+            admin panel (both absent from this smaller package), pull a proper
+            MD5/SHA256 on 3791.exe from an endpoint-side Sysmon file-creation
+            event once the Sysmon TA is installed, and count how many files on
+            the file server were actually touched or renamed by Cerber.
+        </p>
+
+        <h2>Lessons from doing this "for real" instead of just reading a walkthrough</h2>
+        <ul>
+            <li>
+                <strong>A missing prerequisite add-on doesn't block an
+                investigation, it just changes the shape of the evidence.</strong>
+                No Sysmon TA meant reading raw XML instead of clean fields,
+                that's slower, not impossible.
+            </li>
+            <li>
+                <strong>The size of the dataset you load determines the story
+                you can tell.</strong> The attack-only package is excellent
+                for the ransomware chain and nearly silent on the web-app
+                defacement artifact itself, worth knowing before promising a
+                stakeholder "the full picture."
+            </li>
+            <li>
+                <strong>Dead ends are data too.</strong> A zero-result query
+                against the right field names is often the fastest way to
+                learn what <em>isn't</em> in your evidence, which matters as
+                much as what is.
+            </li>
+        </ul>
+
+        <a class="back-link" href="../blog.html">&larr; back to all posts</a>
+    </article>
+
+    <footer>
+        <p>&copy; 2026 Andrea Stojadinov // built &amp; maintained by me</p>
+    </footer>
+
+</body>
+</html>

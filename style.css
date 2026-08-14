@@ -114,7 +114,7 @@ p {
     margin-bottom: 16px;
 }
 
-ul {
+ul, ol {
     margin-left: 20px;
     margin-bottom: 15px;
 }
@@ -363,4 +363,50 @@ article code {
     padding: 2px 7px;
     color: var(--neon);
     overflow-wrap: anywhere;
+}
+
+article pre {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 14px 16px;
+    margin: 6px 0 22px;
+    overflow-x: auto;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 0.82rem;
+    line-height: 1.5;
+}
+
+article pre code {
+    background: none;
+    border: none;
+    padding: 0;
+    color: var(--neon);
+}
+
+/* Article tables */
+article table {
+    display: block;
+    overflow-x: auto;
+    width: 100%;
+    border-collapse: collapse;
+    margin: 6px 0 22px;
+    font-family: "JetBrains Mono", monospace;
+    font-size: 0.82rem;
+}
+
+article th, article td {
+    border: 1px solid var(--border);
+    padding: 8px 14px;
+    text-align: left;
+    white-space: nowrap;
+}
+
+article th {
+    background: var(--panel);
+    color: var(--neon);
+}
+
+article tr:nth-child(even) td {
+    background: rgba(255, 255, 255, 0.02);
 }
