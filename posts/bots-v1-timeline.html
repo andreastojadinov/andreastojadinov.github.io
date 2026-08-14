@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; base-uri 'self'; form-action 'none'; object-src 'none'; upgrade-insecure-requests">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>BOTS v1: Incident Timeline | Andrea Stojadinov</title>
+<link rel="stylesheet" href="bots-v1-timeline.css">
+</head>
+<body>
+<div class="viz-root">
+  <button class="theme-toggle" id="theme-toggle-btn" type="button">Toggle dark mode</button>
+  <div class="wrap">
+    <nav class="viz-nav">
+      <a href="bots-v1-incident-investigation.html">&larr; back to the BOTS v1 writeup</a>
+    </nav>
+    <header>
+      <h1>Incident Timeline: imreallynotbatman.com &amp; Wayne Enterprises</h1>
+      <p class="subtitle">Boss of the SOC v1 dataset (botsv1-attack-only.tgz) · reconstructed from live Splunk queries against <code>index=botsv1</code></p>
+      <p class="meta">All timestamps UTC, August 2016. Source IPs and hostnames verified directly against Splunk search results, not copied from a published answer key.</p>
+    </header>
+
+    <div class="legend">
+      <div class="legend-item"><span class="legend-dot s-recon-bg"></span>Reconnaissance</div>
+      <div class="legend-item"><span class="legend-dot s-access-bg"></span>Initial access</div>
+      <div class="legend-item"><span class="legend-dot s-endpoint-bg"></span>Endpoint compromise</div>
+      <div class="legend-item"><span class="legend-dot s-ransom-bg"></span>Ransomware detonation</div>
+      <div class="legend-item"><span class="legend-dot s-lateral-bg"></span>Lateral impact</div>
+    </div>
+
+    <div class="timeline">
+
+      <div class="event">
+        <div class="event-dot s-recon-bg"></div>
+        <div class="event-time">2016-08-10</div>
+        <span class="event-phase s-recon-fg">Reconnaissance</span>
+        <div class="event-card">
+          <p class="event-title">Automated scan of imreallynotbatman.com</p>
+          <p class="event-body">Source IP <strong>40.80.148.42</strong> generated 1,928 of the 10,010 HTTP-stream requests seen against the site, using a Chrome-spoofed user agent. 17,469 events from this IP contain the string "acunetix," and 19,751 events reference "joomla." The site is a Joomla install being scanned with the Acunetix web vulnerability scanner.</p>
+          <div class="spl">index=botsv1 sourcetype=stream:http imreallynotbatman.com | stats count by src_ip, http_user_agent</div>
+          <div class="iocs"><span class="ioc">40.80.148.42</span><span class="ioc">Acunetix scanner</span><span class="ioc">Joomla CMS</span></div>
+        </div>
+      </div>
+
+      <div class="event">
+        <div class="event-dot s-access-bg"></div>
+        <div class="event-time">2016-08-10 23:52:47 UTC</div>
+        <span class="event-phase s-access-fg">Initial access</span>
+        <div class="event-card">
+          <p class="event-title">Malicious file upload via Joomla com_extplorer</p>
+          <p class="event-body">Same source IP POSTs a multipart upload to <code>/joomla/administrator/index.php?option=com_extplorer</code> (the Joomla file-manager component) containing <strong>3791.exe</strong> (raw MZ/PE header visible in the capture) and a PHP web shell, <strong>agent.php</strong>. Server response: "Upload successful."</p>
+          <div class="spl">index=botsv1 dest_ip=192.168.250.70 sourcetype=stream:http "multipart/form-data"</div>
+          <div class="iocs"><span class="ioc">3791.exe</span><span class="ioc">agent.php</span><span class="ioc">dest 192.168.250.70</span></div>
+        </div>
+      </div>
+
+      <div class="event">
+        <div class="event-dot s-endpoint-bg"></div>
+        <div class="event-time">2016-08-24 18:17:31 UTC</div>
+        <span class="event-phase s-endpoint-fg">Endpoint compromise</span>
+        <div class="event-card">
+          <p class="event-title">In-memory payload staged on we8105desk</p>
+          <p class="event-body">On workstation <strong>we8105desk.waynecorpinc.local</strong> (user WAYNECORPINC\bob.smith), Sysmon logs <code>csc.exe</code> (the C# compiler) spawning <code>cvtres.exe</code>, compiling code staged into <code>%TEMP%</code>, a living-off-the-land technique typical of a VBScript/macro dropper avoiding disk-based AV signatures. This appears to be a separate spear-phishing intrusion chain, two weeks after the web-app compromise.</p>
+          <div class="spl">index=botsv1 host=we8105desk sourcetype="XmlWinEventLog:Microsoft-Windows-Sysmon/Operational" (.tmp OR .vbs OR cerber)</div>
+          <div class="iocs"><span class="ioc">we8105desk</span><span class="ioc">bob.smith</span><span class="ioc">csc.exe → cvtres.exe</span></div>
+        </div>
+      </div>
+
+      <div class="event">
+        <div class="event-dot s-ransom-bg"></div>
+        <div class="event-time">2016-08-24 18:49:41 UTC</div>
+        <span class="event-phase s-ransom-fg">Ransomware detonation</span>
+        <div class="event-card">
+          <p class="event-title">Cerber ransomware C2 burst</p>
+          <p class="event-body">FortiGate UTM fires 9,231 "Botnet: Cerber.Botnet" IPS signature alerts in the same second, all sourced from <strong>192.168.250.100</strong> (we8105desk) and sprayed across the entire <strong>85.93.63.0/24</strong> block. This is Cerber's known technique of contacting a wide range of decoy IPs to defeat static blocklisting of its ransom-payment C2.</p>
+          <div class="spl">index=botsv1 cerber sourcetype=fgt_utm | table _time, msg, srcip, dstip</div>
+          <div class="iocs"><span class="ioc">192.168.250.100</span><span class="ioc">85.93.63.0/24</span><span class="ioc">Cerber.Botnet</span></div>
+        </div>
+      </div>
+
+      <div class="event">
+        <div class="event-dot s-lateral-bg"></div>
+        <div class="event-time">2016-08-24, following detonation</div>
+        <span class="event-phase s-lateral-fg">Lateral impact</span>
+        <div class="event-card">
+          <p class="event-title">Encryption reaches shared network storage</p>
+          <p class="event-body">152 SMB sessions from we8105desk (192.168.250.100) to a file server at <strong>192.168.250.20</strong> contain ransom-note/encryption-related keywords. The ransomware reached a mapped network drive, not just the local workstation.</p>
+          <div class="spl">index=botsv1 sourcetype=stream:smb (cerber OR readme OR ransom) | stats count by src_ip, dest_ip</div>
+          <div class="iocs"><span class="ioc">192.168.250.20 (file server)</span></div>
+        </div>
+      </div>
+
+    </div>
+
+    <div class="deadend">
+      <h2>Dead ends worth recording</h2>
+      <ul>
+        <li>No <code>md5</code>/<code>file_hash</code> field was populated on the 3791.exe upload event. Splunk Stream wasn't configured to compute file hashes, so the executable's hash could not be pulled from network data alone in this environment.</li>
+        <li>Searched <code>iis</code> and <code>stream:http</code> for the actual defaced homepage/image (keywords "batman", "poison"): zero hits. The 135MB attack-only package appears to have trimmed that artifact out; it would need the full 6.1GB dataset.</li>
+        <li>Sysmon events came through as raw, unparsed XML (no <code>CommandLine</code>/<code>Image</code> fields) since the official Microsoft-Sysmon Splunk add-on wasn't installed. Usable, but required reading full event bodies instead of clean field tables.</li>
+      </ul>
+    </div>
+
+    <a class="back-link" href="bots-v1-incident-investigation.html">&larr; back to the BOTS v1 writeup</a>
+
+  </div>
+</div>
+<script src="bots-v1-timeline.js"></script>
+</body>
+</html>
