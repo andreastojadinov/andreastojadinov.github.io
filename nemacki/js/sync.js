@@ -6,7 +6,7 @@ const SYNC_KEY_LS = 'ucimNemacki.sync';
 const SYNC_URL = '/nemacki-api/progress';
 const syncOn = location.protocol === 'https:' || location.hostname === 'localhost';
 let SY = (() => { try { return JSON.parse(localStorage.getItem(SYNC_KEY_LS) || 'null'); } catch (e) { return null; } })() || { key: '', rev: -1, dirty: false };
-let syncTimer = null, syncBusy = false, syncAgain = false, syncStatus = 'local';
+let syncTimer = null, syncStatus = 'local';
 const saveSY = () => { try { localStorage.setItem(SYNC_KEY_LS, JSON.stringify(SY)); } catch (e) { } };
 // Kod sme da ima samo slova, cifre, - i _ (kopiranje sa telefona ume da ubaci nevidljive znakove, pa pregledač odbije zahtev)
 const cleanKey = k => String(k || '').replace(/[^A-Za-z0-9_-]/g, '');
@@ -82,10 +82,19 @@ function adopt(remote) {
 }
 
 /* Povuci sa servera, spoji ako treba, pa pošalji ako ima neposlatih izmena. */
-async function syncNow() {
-  if (!syncOn || !SY.key) { setSyncStatus(syncOn ? 'nokey' : 'local'); return; }
-  if (syncBusy) { syncAgain = true; return; }
-  syncBusy = true; setSyncStatus('busy');
+// Sinhronizacije idu jedna za drugom; svaki poziv dobija rezultat SVOJE provere ('ok', 'offline', 'badkey'…).
+// Ako jedna već čeka na red, novi poziv se pridružuje njoj (ona će ionako videti najnovije stanje).
+let syncChain = Promise.resolve(), syncQueued = null;
+function syncNow() {
+  if (syncQueued) return syncQueued;
+  const p = syncChain.then(() => { syncQueued = null; return runSync(); });
+  syncQueued = p;
+  syncChain = p.catch(() => { });
+  return p;
+}
+async function runSync() {
+  if (!syncOn || !SY.key) { setSyncStatus(syncOn ? 'nokey' : 'local'); return syncStatus; }
+  setSyncStatus('busy');
   let changed = false;
   try {
     const { data: cur } = await api('GET');
@@ -108,11 +117,10 @@ async function syncNow() {
   } catch (e) {
     syncErr = e.badkey ? '' : (e && e.message ? e.message : String(e));
     setSyncStatus(e.badkey ? 'badkey' : 'offline');
-  } finally {
-    syncBusy = false;
   }
+  const result = syncStatus;
   if (changed) { applyTheme(); route(); }
-  if (syncAgain) { syncAgain = false; syncNow(); }
+  return result;
 }
 
 /* Poziva ga save(): zabeleži izmenu i pošalji je posle kratke pauze. */
@@ -159,9 +167,9 @@ function bindSyncCard() {
       const k = extractKey(document.getElementById('syncKey').value);
       if (k.length < 24) { alert('Kod je prekratak – proveri da li si ga celog nalepila.'); return; }
       link.disabled = true;
-      await syncConnect(k);
-      if (syncStatus === 'badkey') { alert('Kod nije ispravan.'); SY.key = ''; saveSY(); }
-      else if (syncStatus === 'ok') alert('Povezano ✅ Napredak je sada isti na svim uređajima.');
+      const res = await syncConnect(k);
+      if (res === 'badkey') { alert('Kod nije ispravan.'); SY.key = ''; saveSY(); }
+      else if (res === 'ok') alert('Povezano ✅ Napredak je sada isti na svim uređajima.');
       else alert('Kod je sačuvan, ali veza sa serverom nije uspela. Pokušaću ponovo kasnije.' + (syncErr ? '\n\nRazlog: ' + syncErr : ''));
       route();
     };
@@ -176,9 +184,9 @@ window.addEventListener('online', () => syncNow());
 if (syncOn && /^#k=/.test(location.hash)) {
   const k = extractKey(decodeURIComponent(location.hash.slice(3)));
   history.replaceState(null, '', location.pathname + location.search);
-  syncConnect(k).then(() => {
-    if (syncStatus === 'badkey') { SY.key = ''; saveSY(); alert('Link nije ispravan – kod u njemu ne odgovara serveru.'); }
-    else if (syncStatus === 'ok') alert('Povezano ✅ Napredak je sada isti na svim uređajima.');
+  syncConnect(k).then(res => {
+    if (res === 'badkey') { SY.key = ''; saveSY(); alert('Link nije ispravan – kod u njemu ne odgovara serveru.'); }
+    else if (res === 'ok') alert('Povezano ✅ Napredak je sada isti na svim uređajima.');
     else alert('Kod je sačuvan, ali veza sa serverom nije uspela. Pokušaću ponovo kasnije.' + (syncErr ? '\n\nRazlog: ' + syncErr : ''));
     route();
   });
