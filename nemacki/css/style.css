@@ -90,11 +90,11 @@ main { max-width: 980px; margin: 0 auto; padding: 24px 20px 120px; }
 .btn.bad { background: var(--bad); border-color: var(--bad); color: #fff; }
 .btn.gold { background: var(--gold); border-color: var(--gold); color: #1f1d1a; }
 .btn:disabled { opacity: .5; cursor: default; }
-input[type=text], select {
+input[type=text], input[type=password], select {
   font: inherit; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--line);
   background: var(--surface); color: var(--text); min-width: 0;
 }
-input[type=text]:focus, select:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
+input[type=text]:focus, input[type=password]:focus, select:focus { outline: 2px solid var(--gold); outline-offset: 1px; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 14px; }
 .chip {
   border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 999px;

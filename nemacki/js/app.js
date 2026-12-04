@@ -189,6 +189,7 @@ function viewHome() {
     </div>
   </div>
 
+  ${typeof syncCardHtml === 'function' ? syncCardHtml() : ''}
   <h2>🗓️ Plan za 8 nedelja (intenzivno, ~2 sata dnevno)</h2>
   <div class="tblwrap plan"><table>
     <tr><th>Nedelja</th><th>Gramatika</th><th>Reči i glagoli</th><th>Govor</th></tr>
@@ -211,7 +212,6 @@ function viewHome() {
     </ul>
   </div>
 
-  ${typeof syncCardHtml === 'function' ? syncCardHtml() : ''}
   <h2>💾 Rezervna kopija napretka</h2>
   <div class="card"><div class="u9 muted small">Povremeno napravi rezervnu kopiju (fajl). Sa nje možeš i da preneseš napredak sa laptopa na sajt: ovde „Sačuvaj kopiju”, a na sajtu „Učitaj kopiju”.</div>
     <div class="row"><button class="btn" id="exp">⬇️ Sačuvaj kopiju</button><label class="btn">⬆️ Učitaj kopiju<input type="file" id="imp" accept=".json" hidden></label><span class="spacer"></span><button class="btn ghost" id="rst">Obriši sav napredak</button></div>

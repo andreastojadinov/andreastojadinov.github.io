@@ -151,4 +151,6 @@ function bindSyncCard() {
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
 window.addEventListener('online', () => syncNow());
+// app.js je već iscrtao Početnu pre nego što je ovaj fajl učitan – iscrtaj je ponovo da se pojavi kartica.
+if (syncOn && !location.hash.replace(/^#\/?/, '')) route();
 syncNow();
