@@ -10,6 +10,13 @@ let syncTimer = null, syncBusy = false, syncAgain = false, syncStatus = 'local';
 const saveSY = () => { try { localStorage.setItem(SYNC_KEY_LS, JSON.stringify(SY)); } catch (e) { } };
 // Kod sme da ima samo slova, cifre, - i _ (kopiranje sa telefona ume da ubaci nevidljive znakove, pa pregledač odbije zahtev)
 const cleanKey = k => String(k || '').replace(/[^A-Za-z0-9_-]/g, '');
+// Iz nalepljenog teksta izvuci sam kod (ako je uz njega kopiran i okolni tekst): najduža „reč” od 24+ znakova.
+// Nevidljivi znakovi (zero-width, word joiner, BOM) se prvo brišu da ne bi presekli kod na dva dela.
+const INVISIBLE = new RegExp('[' + String.fromCharCode(0x200B, 0x200C, 0x200D, 0x2060, 0xFEFF) + ']', 'g');
+function extractKey(text) {
+  const words = String(text || '').replace(INVISIBLE, '').split(/[^A-Za-z0-9_-]+/).filter(w => w.length >= 24);
+  return words.length ? words.sort((a, b) => b.length - a.length)[0] : cleanKey(text);
+}
 let syncErr = '';
 if (SY.key && SY.key !== cleanKey(SY.key)) { SY.key = cleanKey(SY.key); saveSY(); }
 
@@ -127,7 +134,7 @@ function syncCardHtml() {
   return `<h2>☁️ Sinhronizacija</h2>
   <div class="card" id="syncBox">
     ${SY.key
-      ? `<div class="row"><span id="syncState" class="muted small"></span><span class="spacer"></span><button class="btn" id="syncGo">🔄 Sinhronizuj sad</button><button class="btn ghost" id="syncOff">Odjavi ovaj uređaj</button></div>`
+      ? `<div class="row"><span id="syncState" class="muted small"></span><span class="spacer"></span><button class="btn" id="syncGo">🔄 Sinhronizuj sad</button><button class="btn" id="syncPair">📱 Link za telefon</button><button class="btn ghost" id="syncOff">Odjavi ovaj uređaj</button></div>`
       : `<div class="u9 muted small">Upiši svoj tajni kod da napredak bude isti na telefonu i laptopu. Kod se upisuje samo jednom na svakom uređaju.</div>
          <div class="row"><input type="password" id="syncKey" autocomplete="off" spellcheck="false" placeholder="tajni kod" class="grow"><button class="btn primary" id="syncLink">Poveži</button></div>`}
   </div>`;
@@ -137,11 +144,19 @@ function bindSyncCard() {
   const st = document.getElementById('syncState');
   if (st) st.textContent = ({ ok: '✅ Povezano i sinhronizovano', busy: 'Sinhronizujem…', offline: '⚠️ Trenutno nema veze', badkey: '⚠️ Kod nije ispravan' }[syncStatus] || 'Povezano') + (syncStatus === 'offline' && syncErr ? ' (' + syncErr + ')' : '');
   const go = document.getElementById('syncGo'); if (go) go.onclick = () => syncNow().then(() => route());
+  const pair = document.getElementById('syncPair');
+  if (pair) pair.onclick = async () => {
+    // Kod ide u deo adrese posle #, koji pregledač nikad ne šalje serveru.
+    const url = location.origin + location.pathname + '#k=' + SY.key;
+    if (navigator.share) { try { await navigator.share({ title: 'Učim nemački – poveži telefon', url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(url); alert('Link je kopiran ✅\n\nPošalji ga sebi na telefon i otvori ga tamo – telefon će se sam povezati. Posle toga obriši poruku sa linkom, jer je u njoj tvoj tajni kod.'); }
+    catch (e) { prompt('Kopiraj ovaj link i otvori ga na telefonu:', url); }
+  };
   const off = document.getElementById('syncOff'); if (off) off.onclick = () => { if (confirm('Odjaviti ovaj uređaj? Napredak ostaje i ovde i na serveru, samo se više neće sinhronizovati.')) { syncDisconnect(); route(); } };
   const link = document.getElementById('syncLink');
   if (link) {
     const doLink = async () => {
-      const k = cleanKey(document.getElementById('syncKey').value);
+      const k = extractKey(document.getElementById('syncKey').value);
       if (k.length < 24) { alert('Kod je prekratak – proveri da li si ga celog nalepila.'); return; }
       link.disabled = true;
       await syncConnect(k);
@@ -157,6 +172,17 @@ function bindSyncCard() {
 
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncNow(); });
 window.addEventListener('online', () => syncNow());
+// Otvoren link za povezivanje (#k=kod): sačuvaj kod, skloni ga iz adrese i poveži uređaj.
+if (syncOn && /^#k=/.test(location.hash)) {
+  const k = extractKey(decodeURIComponent(location.hash.slice(3)));
+  history.replaceState(null, '', location.pathname + location.search);
+  syncConnect(k).then(() => {
+    if (syncStatus === 'badkey') { SY.key = ''; saveSY(); alert('Link nije ispravan – kod u njemu ne odgovara serveru.'); }
+    else if (syncStatus === 'ok') alert('Povezano ✅ Napredak je sada isti na svim uređajima.');
+    else alert('Kod je sačuvan, ali veza sa serverom nije uspela. Pokušaću ponovo kasnije.' + (syncErr ? '\n\nRazlog: ' + syncErr : ''));
+    route();
+  });
+}
 // app.js je već iscrtao Početnu pre nego što je ovaj fajl učitan – iscrtaj je ponovo da se pojavi kartica.
 if (syncOn && !location.hash.replace(/^#\/?/, '')) route();
 syncNow();
