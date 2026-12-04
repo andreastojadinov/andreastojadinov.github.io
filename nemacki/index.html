@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="sr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Učim nemački</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 3 3'><rect width='3' height='1' fill='%23111'/><rect y='1' width='3' height='1' fill='%23dd0000'/><rect y='2' width='3' height='1' fill='%23ffce00'/></svg>">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#/"><span class="flag"></span><span>Učim nemački</span></a>
+  <nav id="nav">
+    <a href="#/" data-r="home">Početna</a>
+    <a href="#/gramatika" data-r="gramatika">Gramatika</a>
+    <a href="#/reci" data-r="reci">Reči</a>
+    <a href="#/glagoli" data-r="glagoli">Glagoli</a>
+    <a href="#/slusanje" data-r="slusanje">Slušanje</a>
+  </nav>
+  <button id="themeBtn" class="icon-btn" title="Svetli / tamni režim">🌙</button>
+</header>
+
+<main id="app"></main>
+
+<div id="umlauts" class="umlauts" aria-hidden="true">
+  <button type="button" data-ch="ä">ä</button>
+  <button type="button" data-ch="ö">ö</button>
+  <button type="button" data-ch="ü">ü</button>
+  <button type="button" data-ch="ß">ß</button>
+  <button type="button" data-ch="Ä">Ä</button>
+  <button type="button" data-ch="Ö">Ö</button>
+  <button type="button" data-ch="Ü">Ü</button>
+</div>
+
+<footer class="foot" id="syncStatus">Napredak se čuva lokalno u ovom pregledaču · Viel Erfolg! 🍀</footer>
+
+<script src="js/core.js"></script>
+<script src="data/grammar-a0-a1.js"></script>
+<script src="data/grammar-a2.js"></script>
+<script src="data/grammar-praepositionen.js"></script>
+<script src="data/grammar-b1.js"></script>
+<script src="data/grammar-b2-c1.js"></script>
+<script src="data/words-a.js"></script>
+<script src="data/words-b.js"></script>
+<script src="data/verbs.js"></script>
+<script src="js/listen.js"></script>
+<script src="js/app.js"></script>
+<script src="js/sync.js"></script>
+</body>
+</html>
